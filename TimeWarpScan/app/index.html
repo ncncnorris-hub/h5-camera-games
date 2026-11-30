@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#000000">
+<title>TimeWarpScan</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app" data-state="boot">
+  <div id="frame">
+    <canvas id="view"></canvas>
+    <video id="clip" playsinline loop></video>
+    <img id="still" alt="">
+  </div>
+
+  <div class="bar top">
+    <button id="btnClose" class="icon" aria-label="Close">
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <button id="btnFlip" class="icon" aria-label="Switch camera">
+      <svg viewBox="0 0 24 24"><path d="M4 8h3l2-2h6l2 2h3v11H4z"/><path d="M9 13a3 3 0 0 1 5.2-2M15 13a3 3 0 0 1-5.2 2"/><path d="M14.2 9.2v1.8h-1.8M9.8 16.8V15h1.8"/></svg>
+    </button>
+  </div>
+
+  <div id="countdown" aria-live="assertive"></div>
+
+  <div class="bar bottom" id="cameraBar">
+    <div class="side">
+      <button id="btnDir" class="chip" aria-label="Scan direction"></button>
+      <button id="btnSpeed" class="chip" aria-label="Scan duration"></button>
+    </div>
+    <button id="btnStart" class="shutter" aria-label="Start scan"><span></span></button>
+    <div class="side">
+      <button id="btnTimer" class="chip" aria-label="Countdown timer"></button>
+    </div>
+  </div>
+
+  <div class="bar bottom" id="scanBar">
+    <button id="btnCancel" class="icon big" aria-label="Cancel">
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+
+  <div class="bar bottom" id="resultBar">
+    <button id="btnRetry" class="pill" aria-label="Retry">
+      <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4"/></svg><span>Retry</span>
+    </button>
+    <button id="btnSave" class="pill primary" aria-label="Save">
+      <svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span>Save</span>
+    </button>
+    <button id="btnShare" class="pill" aria-label="Share">
+      <svg viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M6 12v8h12v-8"/></svg><span>Share</span>
+    </button>
+  </div>
+
+  <div id="error" role="alert">
+    <p id="errText"></p>
+    <button id="errAction" class="pill primary"></button>
+  </div>
+
+  <div id="toast" role="status"></div>
+  <div id="debug"></div>
+</div>
+
+<video id="cam" playsinline muted autoplay></video>
+<script type="module" src="main.js"></script>
+</body>
+</html>

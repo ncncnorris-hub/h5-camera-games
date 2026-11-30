@@ -1,0 +1,4 @@
+# Third-party reference clips: internal only, never published
+*/samples/
+.claude/
+.DS_Store

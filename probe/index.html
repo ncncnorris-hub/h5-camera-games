@@ -1,0 +1,644 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>WebView Probe</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --panel: #ffffff; --ink: #1d1d1b; --quiet: #6b6b66; --line: #e2e1dc;
+    --pass: #1f8a4c; --fail: #c8382e; --warn: #b7791f; --accent: #1e6fd9;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151514; --panel: #1f1f1d; --ink: #ecebe6; --quiet: #9a9993; --line: #33322f;
+      --pass: #4cc27d; --fail: #ff6b5f; --warn: #f0b049; --accent: #5aa0ff; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%; -webkit-user-select: none; user-select: none; }
+  main { max-width: 560px; margin: 0 auto;
+    padding: calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 24px); }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  h1 { font-size: 18px; margin: 0; }
+  .ver { color: var(--quiet); font-size: 12px; }
+  .stage { position: relative; margin: 12px auto; width: min(100%, calc(45vh * 9 / 16));
+    aspect-ratio: 9 / 16; background: #000; border-radius: 12px; overflow: hidden; }
+  .stage canvas, .stage video.playback { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .stage video.playback { display: none; background: #000; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+  button, select { font: inherit; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--ink); padding: 10px 12px; min-height: 44px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; flex: 1; }
+  button:disabled { opacity: .45; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--quiet); margin: 20px 0 6px; }
+  ul.results { list-style: none; padding: 0; margin: 0; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  ul.results li { display: grid; grid-template-columns: 18px 1fr; gap: 8px; padding: 10px 12px;
+    border-top: 1px solid var(--line); }
+  ul.results li:first-child { border-top: 0; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; background: var(--line); }
+  .pass .dot { background: var(--pass); } .fail .dot { background: var(--fail); } .warn .dot { background: var(--warn); }
+  .name { font-weight: 600; }
+  .detail { color: var(--quiet); font-size: 12.5px; word-break: break-word; white-space: pre-wrap; }
+  #log { font: 12px/1.45 ui-monospace, Menlo, monospace; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; padding: 10px 12px; max-height: 220px; overflow: auto; white-space: pre-wrap;
+    -webkit-user-select: text; user-select: text; margin: 0; }
+  #safe-probe { position: fixed; left: 0; top: 0; width: 0; height: 0; visibility: hidden;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+</style>
+</head>
+<body>
+<div id="safe-probe"></div>
+<main>
+  <header>
+    <h1>WebView Probe</h1>
+    <span class="ver" id="ver"></span>
+  </header>
+
+  <div class="stage">
+    <canvas id="out" width="720" height="1280"></canvas>
+    <video class="playback" id="playback" playsinline controls loop></video>
+  </div>
+
+  <div class="row">
+    <button class="primary" id="run">Run tests</button>
+    <select id="dir" aria-label="Scan direction">
+      <option value="down">Scan ↓</option>
+      <option value="right">Scan →</option>
+    </select>
+    <button id="flip" disabled>Flip camera</button>
+  </div>
+
+  <h2>Results</h2>
+  <ul class="results" id="results"></ul>
+
+  <h2>Bridge</h2>
+  <div class="row">
+    <button id="saveVideo" disabled>saveMedia video</button>
+    <button id="saveImage" disabled>saveMedia image</button>
+    <button id="share" disabled>share video</button>
+  </div>
+  <div class="row">
+    <button id="settings">openSettings</button>
+    <button id="haptic">haptic</button>
+    <button id="close">close</button>
+  </div>
+
+  <h2>Report</h2>
+  <div class="row">
+    <button id="copy">Copy report</button>
+    <button id="send">Send via track</button>
+  </div>
+
+  <h2>Log</h2>
+  <pre id="log"></pre>
+</main>
+
+<video id="cam" playsinline muted autoplay style="position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:0;top:0"></video>
+
+<script>
+'use strict';
+const PROBE_VERSION = '0.1.0';
+const OUT_W = 720, OUT_H = 1280, SWEEP_S = 5, HOLD_S = 0.8;
+const CHUNK_BYTES = 512 * 1024;
+const MIME_CANDIDATES = [
+  'video/mp4;codecs=avc1.42E01F,mp4a.40.2',
+  'video/mp4;codecs=avc1',
+  'video/mp4',
+  'video/webm;codecs=vp9,opus',
+  'video/webm;codecs=vp8,opus',
+  'video/webm',
+];
+
+const $ = (id) => document.getElementById(id);
+const report = { probeVersion: PROBE_VERSION, startedAt: new Date().toISOString(), tests: {}, events: [] };
+
+/* ---------- log + results ---------- */
+const t0 = performance.now();
+function log(msg, data) {
+  const line = `[${((performance.now() - t0) / 1000).toFixed(2)}s] ${msg}` + (data !== undefined ? ' ' + JSON.stringify(data) : '');
+  const el = $('log'); el.textContent += line + '\n'; el.scrollTop = el.scrollHeight;
+  console.log(line);
+}
+function result(key, name, status, detail, data) {
+  report.tests[key] = { status, detail, ...(data ? { data } : {}) };
+  let li = document.querySelector(`li[data-key="${key}"]`);
+  if (!li) { li = document.createElement('li'); li.dataset.key = key; $('results').appendChild(li); }
+  li.className = status;
+  li.innerHTML = '<span class="dot"></span><div><div class="name"></div><div class="detail"></div></div>';
+  li.querySelector('.name').textContent = name;
+  li.querySelector('.detail').textContent = detail || '';
+}
+
+/* ---------- bridge adapter (H5GameBridge, spec v1) ---------- */
+const Bridge = (() => {
+  let seq = 0;
+  const pending = new Map();
+  const listeners = {};
+  const iosHandler = () => window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.H5GameBridge;
+  const androidObj = () => (window.H5GameBridge && typeof window.H5GameBridge.postMessage === 'function') ? window.H5GameBridge : null;
+  const transport = () => iosHandler() ? 'ios' : androidObj() ? 'android' : null;
+
+  function receive(msg) {
+    if (typeof msg === 'string') { try { msg = JSON.parse(msg); } catch (e) { log('bridge: bad JSON from app', String(msg).slice(0, 200)); return; } }
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.event) {
+      report.events.push({ at: Math.round(performance.now() - t0), event: msg.event, data: msg.data || {} });
+      log(`event ← ${msg.event}`, msg.data || {});
+      (listeners[msg.event] || []).forEach((fn) => fn(msg.data || {}));
+      return;
+    }
+    const p = pending.get(String(msg.id));
+    if (!p) { log('bridge: reply with unknown id', msg); return; }
+    pending.delete(String(msg.id));
+    clearTimeout(p.timer);
+    if (msg.ok) p.resolve(msg.result === undefined ? {} : msg.result);
+    else {
+      const err = new Error((msg.error && (msg.error.message || msg.error.code)) || 'bridge error');
+      err.code = msg.error && msg.error.code;
+      p.reject(err);
+    }
+  }
+  window.H5GameBridgeReceive = receive;
+  // Android addWebMessageListener can also reply through the injected object.
+  if (androidObj()) androidObj().onmessage = (e) => receive(e.data);
+
+  function call(method, params = {}, timeoutMs = 10000) {
+    const t = transport();
+    if (!t) return Mock.call(method, params);
+    const id = String(++seq);
+    const body = JSON.stringify({ v: 1, id, method, params });
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        const err = new Error(`${method} timed out after ${timeoutMs} ms`); err.code = 'TIMEOUT'; reject(err);
+      }, timeoutMs);
+      pending.set(id, { resolve, reject, timer });
+      try { t === 'ios' ? iosHandler().postMessage(body) : androidObj().postMessage(body); }
+      catch (e) { clearTimeout(timer); pending.delete(id); reject(e); }
+    });
+  }
+  const on = (event, fn) => { (listeners[event] = listeners[event] || []).push(fn); };
+  return { call, on, transport };
+})();
+
+/* ---------- browser mock (used when no app bridge is present) ---------- */
+const Mock = (() => {
+  const files = new Map();
+  const ok = (v = {}) => Promise.resolve(v);
+  const fail = (code, message) => { const e = new Error(message || code); e.code = code; return Promise.reject(e); };
+  function assemble(t) {
+    const f = files.get(t); if (!f) return null;
+    const parts = f.chunks.map((b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+    return parts;
+  }
+  return {
+    call(method, p) {
+      switch (method) {
+        case 'getEnv': return ok({ appVersion: 'browser', platform: /iPhone|iPad/.test(navigator.userAgent) ? 'ios' : /Android/.test(navigator.userAgent) ? 'android' : 'web', osVersion: '', locale: navigator.language, safeArea: readSafeArea(), bridgeVersion: 0, mock: true });
+        case 'requestCamera': return ok({ status: 'granted', mock: true });
+        case 'fileChunk': {
+          const f = files.get(p.transferId) || { chunks: [] }; f.chunks[p.index] = p.data; f.total = p.total; files.set(p.transferId, f); return ok();
+        }
+        case 'saveMedia': {
+          const parts = assemble(p.transferId); if (!parts) return fail('BAD_PARAMS', 'unknown transferId');
+          const url = URL.createObjectURL(new Blob(parts, { type: p.mime }));
+          const a = document.createElement('a'); a.href = url; a.download = p.fileName; document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 10000);
+          return ok({ saved: true, mock: true });
+        }
+        case 'share': {
+          const parts = assemble(p.transferId); if (!parts) return fail('BAD_PARAMS', 'unknown transferId');
+          const file = new File(parts, p.fileName, { type: p.mime });
+          if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            return navigator.share({ files: [file] }).then(() => ({ completed: true }), (e) => fail(e.name === 'AbortError' ? 'CANCELLED' : 'IO_ERROR', e.message));
+          }
+          return fail('NOT_SUPPORTED', 'Web Share with files unavailable');
+        }
+        case 'fileDiscard': files.delete(p.transferId); return ok();
+        case 'haptic': if (navigator.vibrate) { navigator.vibrate(20); return ok(); } return fail('NOT_SUPPORTED');
+        case 'track': return ok();
+        case 'openSettings': case 'close': return fail('NOT_SUPPORTED', 'browser mock');
+        default: return fail('NOT_SUPPORTED', method);
+      }
+    },
+  };
+})();
+
+/* ---------- helpers ---------- */
+function readSafeArea() {
+  const s = getComputedStyle($('safe-probe'));
+  return { top: parseFloat(s.paddingTop) || 0, right: parseFloat(s.paddingRight) || 0, bottom: parseFloat(s.paddingBottom) || 0, left: parseFloat(s.paddingLeft) || 0 };
+}
+function webviewVersion() {
+  const ua = navigator.userAgent;
+  const chrome = ua.match(/Chrome\/([\d.]+)/);
+  if (chrome) return 'Chromium ' + chrome[1];
+  const ios = ua.match(/OS (\d+[_\d]*) like Mac OS X/);
+  if (ios) return 'iOS WebKit ' + ios[1].replace(/_/g, '.');
+  const wk = ua.match(/AppleWebKit\/([\d.]+)/);
+  return wk ? 'WebKit ' + wk[1] : 'unknown';
+}
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1] || '');
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const fmtKB = (n) => n > 1048576 ? (n / 1048576).toFixed(2) + ' MB' : Math.round(n / 1024) + ' KB';
+
+/* ---------- camera ---------- */
+const cam = $('cam');
+const out = $('out');
+const octx = out.getContext('2d');
+const frozen = document.createElement('canvas'); frozen.width = OUT_W; frozen.height = OUT_H;
+const fctx = frozen.getContext('2d');
+let stream = null, facing = 'user', previewOn = false;
+// Fallback source when the camera cannot start, so frame-rate and recording tests still run.
+const synth = document.createElement('canvas'); synth.width = 1280; synth.height = 720;
+const sctx = synth.getContext('2d');
+let synthetic = false;
+function drawSynth(now) {
+  const w = synth.width, h = synth.height, t = now / 1000;
+  sctx.fillStyle = '#20302e'; sctx.fillRect(0, 0, w, h);
+  for (let i = 0; i < 8; i++) {
+    sctx.fillStyle = `hsl(${(i * 45 + t * 60) % 360} 70% 55%)`;
+    sctx.fillRect(w / 2 - 300 + i * 75 + Math.sin(t * 3 + i) * 120, 0, 40, h);
+  }
+  sctx.fillStyle = '#fff'; sctx.font = '48px sans-serif'; sctx.textAlign = 'center';
+  sctx.fillText('synthetic source', w / 2, h / 2);
+}
+function startSynthetic() {
+  stopCamera();
+  synthetic = true; facing = 'environment'; previewOn = true;
+  requestFrameLoop();
+}
+
+async function startCamera(face) {
+  stopCamera();
+  const t = performance.now();
+  stream = await navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: { facingMode: face, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+  });
+  cam.srcObject = stream;
+  await cam.play();
+  await new Promise((resolve) => {
+    if (cam.videoWidth) return resolve();
+    cam.addEventListener('loadedmetadata', resolve, { once: true });
+  });
+  facing = face;
+  synthetic = false;
+  previewOn = true;
+  requestFrameLoop();
+  const s = stream.getVideoTracks()[0].getSettings ? stream.getVideoTracks()[0].getSettings() : {};
+  return { ms: Math.round(performance.now() - t), settings: { width: s.width, height: s.height, frameRate: s.frameRate, facingMode: s.facingMode }, video: { w: cam.videoWidth, h: cam.videoHeight } };
+}
+function stopCamera() {
+  previewOn = false;
+  if (stream) stream.getTracks().forEach((tr) => tr.stop());
+  stream = null;
+  cam.srcObject = null;
+}
+
+/* ---------- render loop + scan effect ---------- */
+const hasRVFC = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
+let loopScheduled = false;
+let scan = null; // { dir, start, prev, done, resolve }
+let stats = null; // { frames, drawMs, gaps[] , last }
+
+function requestFrameLoop() {
+  if (loopScheduled || !previewOn) return;
+  loopScheduled = true;
+  if (hasRVFC && !synthetic) cam.requestVideoFrameCallback(onFrame); else requestAnimationFrame(onFrame);
+}
+function drawCover() {
+  const src = synthetic ? synth : cam;
+  if (synthetic) drawSynth(performance.now());
+  const vw = synthetic ? synth.width : cam.videoWidth, vh = synthetic ? synth.height : cam.videoHeight;
+  if (!vw || !vh) return false;
+  const s = Math.max(OUT_W / vw, OUT_H / vh);
+  const sw = OUT_W / s, sh = OUT_H / s;
+  octx.save();
+  if (facing === 'user') { octx.translate(OUT_W, 0); octx.scale(-1, 1); }
+  octx.drawImage(src, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, OUT_W, OUT_H);
+  octx.restore();
+  return true;
+}
+function onFrame() {
+  loopScheduled = false;
+  if (!previewOn) return;
+  const now = performance.now();
+  const tStart = now;
+  if (drawCover() && scan && !scan.done) {
+    const size = scan.dir === 'down' ? OUT_H : OUT_W;
+    const elapsed = (now - scan.start) / 1000;
+    const pos = Math.min(size, Math.round((elapsed / SWEEP_S) * size));
+    if (pos > scan.prev) {
+      if (scan.dir === 'down') fctx.drawImage(out, 0, scan.prev, OUT_W, pos - scan.prev, 0, scan.prev, OUT_W, pos - scan.prev);
+      else fctx.drawImage(out, scan.prev, 0, pos - scan.prev, OUT_H, scan.prev, 0, pos - scan.prev, OUT_H);
+      scan.prev = pos;
+    }
+    if (pos > 0) {
+      if (scan.dir === 'down') octx.drawImage(frozen, 0, 0, OUT_W, pos, 0, 0, OUT_W, pos);
+      else octx.drawImage(frozen, 0, 0, pos, OUT_H, 0, 0, pos, OUT_H);
+    }
+    if (pos < size) drawLine(scan.dir, pos);
+    if (pos >= size) { scan.done = true; scan.resolve(); }
+  } else if (scan && scan.done) {
+    octx.drawImage(frozen, 0, 0); // hold the final frame
+  }
+  if (stats) {
+    stats.frames++;
+    stats.drawMs.push(performance.now() - tStart);
+    if (stats.last) stats.gaps.push(now - stats.last);
+    stats.last = now;
+  }
+  requestFrameLoop();
+}
+function drawLine(dir, pos) {
+  octx.save();
+  octx.shadowColor = 'rgba(64, 224, 208, 0.9)';
+  octx.shadowBlur = 16;
+  octx.fillStyle = '#40e0d0';
+  if (dir === 'down') octx.fillRect(0, Math.max(0, pos - 2), OUT_W, 4);
+  else octx.fillRect(Math.max(0, pos - 2), 0, 4, OUT_H);
+  octx.restore();
+}
+function runScan(dir) {
+  fctx.clearRect(0, 0, OUT_W, OUT_H);
+  return new Promise((resolve) => { scan = { dir, start: performance.now(), prev: 0, done: false, resolve }; });
+}
+function summarizeStats(s) {
+  const secs = s.gaps.reduce((a, b) => a + b, 0) / 1000;
+  const fps = secs > 0 ? s.gaps.length / secs : 0;
+  const worstGap = s.gaps.length ? Math.max(...s.gaps) : 0;
+  const sorted = [...s.drawMs].sort((a, b) => a - b);
+  const p95 = sorted.length ? sorted[Math.floor(sorted.length * 0.95)] : 0;
+  return { fps: +fps.toFixed(1), minFps: worstGap ? +(1000 / worstGap).toFixed(1) : 0, drawMsP95: +p95.toFixed(1), frames: s.frames };
+}
+
+/* ---------- recording ---------- */
+let audioCtx = null;
+let lastVideo = null; // { blob, mime }
+let lastImage = null; // Blob
+function unlockAudio() {
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) audioCtx = new AC();
+  }
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+}
+function musicTrack() {
+  if (!audioCtx || !audioCtx.createMediaStreamDestination) return null;
+  const dest = audioCtx.createMediaStreamDestination();
+  const gain = audioCtx.createGain(); gain.gain.value = 0.05;
+  const osc = audioCtx.createOscillator(); osc.frequency.value = 440;
+  osc.connect(gain); gain.connect(dest); gain.connect(audioCtx.destination);
+  osc.start();
+  return { track: dest.stream.getAudioTracks()[0], stop: () => { try { osc.stop(); } catch (e) {} } };
+}
+function pickMime() {
+  if (!window.MediaRecorder || !MediaRecorder.isTypeSupported) return null;
+  return MIME_CANDIDATES.find((m) => MediaRecorder.isTypeSupported(m)) || null;
+}
+function startRecording(mime) {
+  const vStream = out.captureStream ? out.captureStream(30) : null;
+  if (!vStream) throw new Error('canvas.captureStream unavailable');
+  const music = musicTrack();
+  const tracks = [...vStream.getVideoTracks(), ...(music ? [music.track] : [])];
+  const rec = new MediaRecorder(new MediaStream(tracks), { mimeType: mime, videoBitsPerSecond: 4_000_000, audioBitsPerSecond: 128_000 });
+  const chunks = [];
+  rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  const done = new Promise((resolve, reject) => {
+    rec.onstop = () => { if (music) music.stop(); tracks.forEach((tr) => tr.stop()); resolve(new Blob(chunks, { type: rec.mimeType || mime })); };
+    rec.onerror = (e) => reject(e.error || new Error('MediaRecorder error'));
+  });
+  rec.start(250);
+  return { stop: () => { if (rec.state !== 'inactive') rec.stop(); return done; }, hasAudio: !!music };
+}
+function measureVideo(blob) {
+  return new Promise((resolve) => {
+    const v = $('playback');
+    v.src = URL.createObjectURL(blob);
+    let settled = false;
+    const finish = (d) => { if (!settled) { settled = true; resolve(d); } };
+    v.onloadedmetadata = () => {
+      if (v.duration === Infinity || isNaN(v.duration)) { // WebM from Chromium often reports Infinity until seeked
+        v.currentTime = 1e6;
+        v.ontimeupdate = () => { v.ontimeupdate = null; const d = v.duration; v.currentTime = 0; finish({ duration: d, w: v.videoWidth, h: v.videoHeight }); };
+      } else finish({ duration: v.duration, w: v.videoWidth, h: v.videoHeight });
+    };
+    v.onerror = () => finish({ error: v.error ? v.error.code : 'unknown' });
+    setTimeout(() => finish({ error: 'timeout' }), 5000);
+  });
+}
+
+/* ---------- test run ---------- */
+let running = false;
+async function runAll() {
+  if (running) return;
+  running = true;
+  $('run').disabled = true;
+  ['saveVideo', 'saveImage', 'share'].forEach((id) => { $(id).disabled = true; });
+  $('playback').style.display = 'none';
+  $('playback').pause();
+  unlockAudio();
+  try {
+    // 1. environment
+    const env = {
+      userAgent: navigator.userAgent, webview: webviewVersion(), secureContext: window.isSecureContext,
+      screen: `${screen.width}x${screen.height}@${devicePixelRatio}`, viewport: `${innerWidth}x${innerHeight}`,
+      safeAreaCss: readSafeArea(), rVFC: hasRVFC, origin: location.origin,
+    };
+    result('env', 'Environment', window.isSecureContext ? 'pass' : 'fail',
+      `${env.webview}\nsecure context: ${env.secureContext} · ${env.viewport} · safe area ${JSON.stringify(env.safeAreaCss)}`, env);
+
+    // 2. bridge
+    const transport = Bridge.transport();
+    try {
+      const e = await Bridge.call('getEnv');
+      result('bridge', 'Bridge getEnv', transport ? 'pass' : 'warn',
+        (transport ? `transport: ${transport}` : 'no app bridge — browser mock') + `\n${JSON.stringify(e)}`, { transport, env: e });
+    } catch (e) {
+      result('bridge', 'Bridge getEnv', 'fail', `${transport || 'mock'}: ${e.code || ''} ${e.message}`, { transport });
+    }
+
+    // 3. requestCamera
+    try {
+      const r = await Bridge.call('requestCamera', {}, 60000);
+      result('perm', 'Bridge requestCamera', r.status === 'granted' ? 'pass' : 'fail', JSON.stringify(r), r);
+    } catch (e) {
+      result('perm', 'Bridge requestCamera', 'fail', `${e.code || ''} ${e.message}`);
+    }
+
+    // 4. getUserMedia
+    let camInfo;
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Object.assign(new Error('navigator.mediaDevices.getUserMedia is missing (insecure origin or unsupported WebView)'), { name: 'Unsupported' });
+      camInfo = await startCamera('user');
+      result('camera', 'Camera start (front)', 'pass', `${camInfo.ms} ms to first frame · ${camInfo.video.w}×${camInfo.video.h} · ${JSON.stringify(camInfo.settings)}`, camInfo);
+      $('flip').disabled = false;
+    } catch (e) {
+      result('camera', 'Camera start (front)', 'fail', `${e.name}: ${e.message}\nremaining tests use a synthetic source`, { name: e.name });
+      startSynthetic();
+    }
+    const tag = synthetic ? ' (synthetic)' : '';
+
+    // 5. recorder support
+    const supported = window.MediaRecorder ? MIME_CANDIDATES.filter((m) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) : [];
+    const mime = pickMime();
+    result('mime', 'Recording formats', mime ? (mime.startsWith('video/mp4') ? 'pass' : 'warn') : 'fail',
+      mime ? `will use: ${mime}\nsupported: ${supported.join(', ')}` : 'MediaRecorder unavailable — still image only', { supported, chosen: mime, captureStream: !!out.captureStream });
+
+    // 6. idle frame rate (preview only)
+    stats = { frames: 0, drawMs: [], gaps: [], last: 0 };
+    await sleep(2000);
+    const idle = summarizeStats(stats);
+    result('fpsIdle', 'Preview frame rate' + tag, idle.fps >= 24 ? 'pass' : 'fail', `${idle.fps} fps avg · ${idle.minFps} fps worst · draw p95 ${idle.drawMsP95} ms`, idle);
+
+    // 7. scan + recording
+    const dir = $('dir').value;
+    let recorder = null;
+    if (mime) {
+      try { recorder = startRecording(mime); } catch (e) { result('record', 'Recording', 'fail', e.message); }
+    }
+    stats = { frames: 0, drawMs: [], gaps: [], last: 0 };
+    const scanStart = performance.now();
+    await runScan(dir);
+    const sweepMs = Math.round(performance.now() - scanStart);
+    const sc = summarizeStats(stats);
+    stats = null;
+    result('fpsScan', `Scan ${dir === 'down' ? '↓' : '→'} frame rate${tag}`, sc.fps >= 24 ? 'pass' : 'fail',
+      `${sc.fps} fps avg · ${sc.minFps} fps worst · draw p95 ${sc.drawMsP95} ms · sweep ${sweepMs} ms`, { ...sc, sweepMs, dir });
+
+    await sleep(HOLD_S * 1000);
+    lastImage = await new Promise((r) => frozen.toBlob(r, 'image/jpeg', 0.9));
+    result('still', 'Still image', lastImage ? 'pass' : 'fail', lastImage ? `JPEG ${OUT_W}×${OUT_H} · ${fmtKB(lastImage.size)}` : 'toBlob returned nothing', lastImage ? { bytes: lastImage.size } : null);
+
+    if (recorder) {
+      const tStop = performance.now();
+      const blob = await recorder.stop();
+      const readyMs = Math.round(performance.now() - tStop);
+      const meta = await measureVideo(blob);
+      lastVideo = { blob, mime: blob.type || mime };
+      const ok = blob.size > 0 && !meta.error;
+      result('record', 'Recorded video' + tag, ok ? 'pass' : 'fail',
+        `${lastVideo.mime} · ${fmtKB(blob.size)} · ${meta.error ? 'playback error ' + meta.error : (meta.duration || 0).toFixed(2) + ' s · ' + meta.w + '×' + meta.h} · audio ${recorder.hasAudio ? 'yes' : 'no'} · ready in ${readyMs} ms`,
+        { mime: lastVideo.mime, bytes: blob.size, ...meta, readyMs, audio: recorder.hasAudio });
+      $('playback').style.display = ok ? 'block' : 'none';
+      if (ok) $('playback').play().catch(() => {});
+    }
+    ['saveVideo', 'share'].forEach((id) => { $(id).disabled = !lastVideo; });
+    $('saveImage').disabled = !lastImage;
+    scan = null;
+    Bridge.call('track', { event: 'probe_run', params: summary() }).catch(() => {});
+  } catch (e) {
+    log('run failed', { name: e.name, message: e.message });
+  } finally {
+    running = false;
+    $('run').disabled = false;
+  }
+}
+
+function summary() {
+  const s = {};
+  for (const [k, v] of Object.entries(report.tests)) s[k] = v.status;
+  return s;
+}
+
+/* ---------- file transfer + bridge buttons ---------- */
+async function transfer(blob, kind, mime, ext) {
+  const transferId = 't' + Date.now();
+  const total = Math.max(1, Math.ceil(blob.size / CHUNK_BYTES));
+  const t = performance.now();
+  for (let i = 0; i < total; i++) {
+    const data = await blobToBase64(blob.slice(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES));
+    await Bridge.call('fileChunk', { transferId, index: i, total, data });
+  }
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  return { transferId, kind, mime, fileName: `probe-${stamp}.${ext}`, chunks: total, ms: Math.round(performance.now() - t) };
+}
+const extFor = (mime) => mime.startsWith('video/mp4') ? 'mp4' : mime.startsWith('video/webm') ? 'webm' : 'jpg';
+
+async function bridgeFile(key, label, blob, kind, mime, method) {
+  try {
+    const tr = await transfer(blob, kind, mime, extFor(mime));
+    const r = await Bridge.call(method, { transferId: tr.transferId, kind, mime, fileName: tr.fileName }, 60000);
+    result(key, label, 'pass', `${tr.chunks} chunks in ${tr.ms} ms · ${JSON.stringify(r)}`, { ...tr, result: r });
+    Bridge.call('fileDiscard', { transferId: tr.transferId }).catch(() => {});
+  } catch (e) {
+    result(key, label, (e.code === 'CANCELLED' || e.code === 'NOT_SUPPORTED') ? 'warn' : 'fail', `${e.code || ''} ${e.message}`);
+  }
+}
+$('saveVideo').onclick = () => lastVideo && bridgeFile('saveVideo', 'Bridge saveMedia (video)', lastVideo.blob, 'video', lastVideo.mime, 'saveMedia');
+$('saveImage').onclick = () => lastImage && bridgeFile('saveImage', 'Bridge saveMedia (image)', lastImage, 'image', 'image/jpeg', 'saveMedia');
+$('share').onclick = () => lastVideo && bridgeFile('share', 'Bridge share (video)', lastVideo.blob, 'video', lastVideo.mime, 'share');
+function simple(key, label, method, params) {
+  Bridge.call(method, params || {}).then(
+    (r) => result(key, label, 'pass', JSON.stringify(r)),
+    (e) => result(key, label, e.code === 'NOT_SUPPORTED' ? 'warn' : 'fail', `${e.code || ''} ${e.message}`));
+}
+$('settings').onclick = () => simple('settings', 'Bridge openSettings', 'openSettings');
+$('haptic').onclick = () => simple('haptic', 'Bridge haptic', 'haptic', { style: 'medium' });
+$('close').onclick = () => simple('close', 'Bridge close', 'close');
+$('run').onclick = runAll;
+$('flip').onclick = async () => {
+  if (running) return;
+  try {
+    const info = await startCamera(facing === 'user' ? 'environment' : 'user');
+    result('flip', `Camera start (${facing === 'user' ? 'front' : 'back'})`, 'pass', `${info.ms} ms · ${info.video.w}×${info.video.h} · ${JSON.stringify(info.settings)}`, info);
+  } catch (e) {
+    result('flip', 'Camera flip', 'fail', `${e.name}: ${e.message}`);
+  }
+};
+
+/* ---------- report ---------- */
+function fullReport() { return JSON.stringify({ ...report, finishedAt: new Date().toISOString() }, null, 2); }
+$('copy').onclick = async () => {
+  const text = fullReport();
+  try { await navigator.clipboard.writeText(text); log('report copied'); }
+  catch (e) {
+    const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); log('report copied'); } catch (e2) { log('copy failed — report printed below'); log(text); }
+    ta.remove();
+  }
+};
+$('send').onclick = () => Bridge.call('track', { event: 'probe_report', params: { report: fullReport() } })
+  .then(() => log('report sent via track'), (e) => log('track failed', { code: e.code, message: e.message }));
+
+/* ---------- lifecycle ---------- */
+let resumeCamera = false;
+function pauseAll(source) {
+  if (scan && !scan.done) { scan.done = true; scan.resolve(); log('scan cancelled by ' + source); }
+  if (previewOn) { resumeCamera = true; stopCamera(); log('camera stopped by ' + source); }
+}
+async function resumeAll(source) {
+  if (resumeCamera && !running) {
+    resumeCamera = false;
+    if (synthetic) { startSynthetic(); log('synthetic source restarted by ' + source); return; }
+    try { await startCamera(facing); log('camera restarted by ' + source); }
+    catch (e) { log('camera restart failed', { name: e.name, message: e.message }); }
+  }
+}
+Bridge.on('pause', () => pauseAll('pause event'));
+Bridge.on('resume', () => resumeAll('resume event'));
+Bridge.on('back', () => log('back event received (probe stays open; use close to exit)'));
+document.addEventListener('visibilitychange', () => {
+  report.events.push({ at: Math.round(performance.now() - t0), event: 'visibilitychange', data: { state: document.visibilityState } });
+  log('visibilitychange → ' + document.visibilityState);
+  if (document.visibilityState === 'hidden') pauseAll('visibilitychange'); else resumeAll('visibilitychange');
+});
+
+/* ---------- boot ---------- */
+$('ver').textContent = 'v' + PROBE_VERSION;
+octx.fillStyle = '#000'; octx.fillRect(0, 0, OUT_W, OUT_H);
+log('probe loaded', { transport: Bridge.transport() || 'none yet', webview: webviewVersion() });
+setTimeout(() => log('bridge after 1 s', { transport: Bridge.transport() || 'none (browser mock)' }), 1000);
+</script>
+</body>
+</html>
