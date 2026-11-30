@@ -2,3 +2,6 @@
 */samples/
 .claude/
 .DS_Store
+
+# Full-size card art from Codex; the game ships the 512px JPEGs built from these
+Me5Years/assets/cards/*.png

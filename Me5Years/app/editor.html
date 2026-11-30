@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Me5Years Deck</title>
+<link rel="stylesheet" href="editor.css">
+</head>
+<body>
+<header>
+  <h1>Me5Years deck</h1>
+  <span id="status" class="badge" hidden>Local edits</span>
+  <div class="actions">
+    <button id="btnImport" title="Load a deck.json">Import</button>
+    <button id="btnExport" title="Download deck.json — replace Me5Years/app/deck.json with it to ship">Export</button>
+    <button id="btnReset" title="Discard local edits and go back to the shipped deck.json">Reset</button>
+    <a id="btnPlay" class="button primary" href="./?demo=1" target="_blank">Play</a>
+  </div>
+</header>
+
+<main>
+  <section id="previewPane">
+    <div id="phone"><canvas id="preview"></canvas></div>
+    <button id="btnRoll" class="primary">Roll</button>
+  </section>
+
+  <section id="deckPane">
+    <div class="fields">
+      <label>Title<input id="title" type="text" maxlength="40"></label>
+      <label>Cover<textarea id="cover" rows="3" maxlength="60"></textarea></label>
+    </div>
+
+    <div id="grid"></div>
+
+    <form id="sheet" hidden>
+      <button type="button" id="sheetImage" class="face" title="Replace image"><canvas id="sheetFace"></canvas></button>
+      <div class="sheet-fields">
+        <label>Caption<input id="cardLabel" type="text" maxlength="24"></label>
+        <label>Weight<input id="cardWeight" type="number" min="0" max="100" step="0.5"></label>
+        <p id="cardOdds"></p>
+        <div class="sheet-actions">
+          <button type="button" id="btnDelete" class="danger">Delete</button>
+          <button type="button" id="btnDone">Done</button>
+        </div>
+      </div>
+    </form>
+  </section>
+</main>
+
+<div id="toast" role="status"></div>
+<input id="fileImage" type="file" accept="image/*" hidden>
+<input id="fileDeck" type="file" accept="application/json,.json" hidden>
+<script type="module" src="editor.js"></script>
+</body>
+</html>

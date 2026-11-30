@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "title": "ME AFTER 5 YEARS",
+  "cover": "5\nYEARS\nlater",
+  "cards": [
+    { "id": "lonely", "label": "lonely", "image": "../assets/cards/lonely.jpg", "weight": 1 },
+    { "id": "rich", "label": "Rich", "image": "../assets/cards/rich.jpg", "weight": 1 },
+    { "id": "dream-car", "label": "dream car", "image": "../assets/cards/dream-car.jpg", "weight": 1 },
+    { "id": "first-kid", "label": "first kid", "image": "../assets/cards/first-kid.jpg", "weight": 0.5 },
+    { "id": "first-kid-2", "label": "first kid", "image": "../assets/cards/first-kid-2.jpg", "weight": 0.5 },
+    { "id": "in-love", "label": "in love", "image": "../assets/cards/in-love.jpg", "weight": 1 },
+    { "id": "married", "label": "married", "image": "../assets/cards/married.jpg", "weight": 0.5 },
+    { "id": "married-2", "label": "married", "image": "../assets/cards/married-2.jpg", "weight": 0.5 },
+    { "id": "rip", "label": "", "image": "../assets/cards/rip.jpg", "weight": 1 },
+    { "id": "famous", "label": "famous", "image": "../assets/cards/famous.jpg", "weight": 1 },
+    { "id": "retired", "label": "retired", "image": "../assets/cards/retired.jpg", "weight": 1 },
+    { "id": "world-traveler", "label": "world traveler", "image": "../assets/cards/world-traveler.jpg", "weight": 1 },
+    { "id": "pet-parent", "label": "7 cats", "image": "../assets/cards/pet-parent.jpg", "weight": 1 },
+    { "id": "bald", "label": "bald", "image": "../assets/cards/bald.jpg", "weight": 1 }
+  ]
+}
